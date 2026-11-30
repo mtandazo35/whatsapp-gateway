@@ -27,7 +27,7 @@
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\""
   },
   "dependencies": {
-    "@cacheable/node-cache": "^1.6.1",
+    "@cacheable/node-cache": "^3.1.1",
     "@hapi/boom": "^10.0.1",
     "@nestjs/bull": "^11.0.2",
     "@nestjs/common": "^10.0.0",
