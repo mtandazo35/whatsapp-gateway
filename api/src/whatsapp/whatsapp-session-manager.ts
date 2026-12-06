@@ -17,6 +17,22 @@ import { MessagesService } from 'src/messages/messages.service';
 type WASocket = any;
 type ConnectionState = any;
 
+/** [2, 3000, 1057620564]: tres enteros positivos. */
+export function esVersionValida(v: unknown): v is number[] {
+  return (
+    Array.isArray(v) &&
+    v.length === 3 &&
+    v.every((n) => Number.isInteger(n) && n > 0)
+  );
+}
+
+/** "2.3000.1057620564" → [2, 3000, 1057620564]; vacío o mal formado → null. */
+export function parseWaVersion(texto: string | undefined): number[] | null {
+  if (!texto?.trim()) return null;
+  const v = texto.trim().split('.').map(Number);
+  return esVersionValida(v) ? v : null;
+}
+
 @Injectable()
 export class WhatsappSessionManager implements OnModuleDestroy {
   private sessions = new Map<string, WASocket>();
@@ -37,7 +53,15 @@ export class WhatsappSessionManager implements OnModuleDestroy {
   private makeWASocket: any;
   private useMultiFileAuthState: any;
   private fetchLatestBaileysVersion: any;
+  private fetchLatestWaWebVersion: any;
   private makeCacheableSignalKeyStore: any;
+  /** Versión de WhatsApp Web resuelta (se reusa unas horas; ver resolveWaVersion). */
+  private waVersion: { version: number[]; at: number; latest: boolean } | null =
+    null;
+  private readonly WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
+  private readonly WA_VERSION_RETRY_MS = 5 * 60 * 1000;
+  /** Código del último cierre de cada sesión (405 = WhatsApp rechaza la versión del cliente). */
+  private lastCloseReason = new Map<string, number | undefined>();
   private DisconnectReason: any;
   private baileysLoaded = false;
 
@@ -94,6 +118,7 @@ export class WhatsappSessionManager implements OnModuleDestroy {
     this.makeWASocket = baileys.default;
     this.useMultiFileAuthState = baileys.useMultiFileAuthState;
     this.fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
+    this.fetchLatestWaWebVersion = baileys.fetchLatestWaWebVersion;
     this.makeCacheableSignalKeyStore = baileys.makeCacheableSignalKeyStore;
     this.DisconnectReason = baileys.DisconnectReason;
 
@@ -161,7 +186,7 @@ export class WhatsappSessionManager implements OnModuleDestroy {
     await fs.ensureDir(authPath);
 
     const { state, saveCreds } = await this.useMultiFileAuthState(authPath);
-    const { version } = await this.fetchLatestBaileysVersion();
+    const version = await this.resolveWaVersion();
 
     const sock = this.makeWASocket({
       version,
@@ -193,6 +218,7 @@ export class WhatsappSessionManager implements OnModuleDestroy {
           }
 
           if (qr) {
+            this.lastCloseReason.delete(sessionId);
             const attempts = this.qrAttempts.get(sessionId) ?? 0;
 
             if (attempts >= this.MAX_QR_RETRIES) {
@@ -232,6 +258,9 @@ export class WhatsappSessionManager implements OnModuleDestroy {
               statusCode !== this.DisconnectReason.loggedOut;
 
             this.connectionStates.set(sessionId, 'close');
+            this.lastCloseReason.set(sessionId, statusCode);
+            // 405: WhatsApp rechaza la versión anunciada; la próxima conexión vuelve a consultarla.
+            if (statusCode === 405) this.waVersion = null;
 
             this.logger.warn(
               `[${sessionId}] ❌ Desconectado. Reconnect: ${shouldReconnect} - Reason: ${statusCode}`,
@@ -270,6 +299,7 @@ export class WhatsappSessionManager implements OnModuleDestroy {
             this.connectionStates.set(sessionId, 'open');
             this.qrAttempts.delete(sessionId);
             this.reconnectAttempts.delete(sessionId);
+            this.lastCloseReason.delete(sessionId);
 
             const meJid = sock?.authState?.creds?.me?.id;
 
@@ -321,6 +351,64 @@ export class WhatsappSessionManager implements OnModuleDestroy {
     );
 
     this.sessions.set(sessionId, sock);
+  }
+
+  /**
+   * Versión de WhatsApp Web que se anuncia al conectar. Con una versión vieja WhatsApp corta la
+   * conexión con 405 antes de dar el QR. Orden:
+   *  1. WA_VERSION del entorno ("2.3000.1057620564"), para fijarla a mano en una emergencia;
+   *  2. la que publica web.whatsapp.com (fetchLatestWaWebVersion);
+   *  3. fetchLatestBaileysVersion (su archivo en GitHub dio 404 en diciembre de 2026);
+   *  4. la que trae Baileys de fábrica.
+   * Una versión al día se reusa 6 h; la de respaldo solo 5 min, para volver a intentar pronto.
+   */
+  private async resolveWaVersion(): Promise<number[]> {
+    const fija = parseWaVersion(process.env.WA_VERSION);
+    if (fija) return fija;
+
+    const ahora = Date.now();
+    if (this.waVersion) {
+      const ttl = this.waVersion.latest
+        ? this.WA_VERSION_TTL_MS
+        : this.WA_VERSION_RETRY_MS;
+      if (ahora - this.waVersion.at < ttl) return this.waVersion.version;
+    }
+
+    let respaldo: number[] | null = null;
+    for (const [nombre, consulta] of [
+      ['web.whatsapp.com', () => this.fetchLatestWaWebVersion?.({})],
+      ['Baileys', () => this.fetchLatestBaileysVersion?.()],
+    ] as const) {
+      try {
+        const r = await consulta();
+        if (!esVersionValida(r?.version)) continue;
+        if (r.isLatest) {
+          if (this.waVersion?.version.join('.') !== r.version.join('.'))
+            this.logger.log(
+              `Versión de WhatsApp Web ${r.version.join('.')} (${nombre})`,
+            );
+          this.waVersion = { version: r.version, at: ahora, latest: true };
+          return r.version;
+        }
+        respaldo ??= r.version;
+      } catch (err: any) {
+        this.logger.warn(
+          `No se pudo consultar la versión en ${nombre}: ${err?.message}`,
+        );
+      }
+    }
+
+    if (!respaldo) throw new Error('No hay versión de WhatsApp Web disponible');
+    this.logger.warn(
+      `Sin versión al día de WhatsApp Web; se usa ${respaldo.join('.')} (puede dar 405)`,
+    );
+    this.waVersion = { version: respaldo, at: ahora, latest: false };
+    return respaldo;
+  }
+
+  /** Código del último cierre de la sesión, si no volvió a dar QR ni a conectar desde entonces. */
+  getLastCloseReason(sessionId: string): number | undefined {
+    return this.lastCloseReason.get(sessionId);
   }
 
   private scheduleReconnect(sessionId: string) {
@@ -491,6 +579,7 @@ export class WhatsappSessionManager implements OnModuleDestroy {
     this.connectionStates.set(sessionId, 'close');
     this.qrCodes.delete(sessionId);
     this.qrAttempts.delete(sessionId);
+    this.lastCloseReason.delete(sessionId);
 
     if (sock) {
       try {

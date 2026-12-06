@@ -38,6 +38,17 @@ export const UPLOAD_MAX_FILES = 10;
 export const UPLOAD_MAX_FILE_BYTES = 25 * 1024 * 1024;
 const IDEM_KEY_MAX = 128;
 
+/** Lo que se dice cuando aún no hay QR, según el último cierre de la sesión. */
+export function mensajeSinQR(motivo: number | undefined): string {
+  if (motivo === 405)
+    return 'WhatsApp rechazó la conexión (405: versión del cliente). El gateway reintenta solo; si sigue, revisa su versión de WhatsApp Web.';
+  if (motivo === 403)
+    return 'WhatsApp bloqueó la conexión de este número (403).';
+  if (motivo !== undefined)
+    return `WhatsApp cortó la conexión (código ${motivo}); reintentando, el código QR saldrá en unos segundos.`;
+  return 'Generando el código QR; espera unos segundos.';
+}
+
 /**
  * Todas las rutas exigen token (guard global) y comprueban que el usuario sea
  * dueño de la sesión o administrador.
@@ -172,7 +183,9 @@ export class WhatsappController {
 
       return {
         status: 'waiting',
-        message: 'Ya conectado o QR aún no generado',
+        message: mensajeSinQR(
+          this.whatsappService.getLastCloseReason(sessionId),
+        ),
       };
     }
 

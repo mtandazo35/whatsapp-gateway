@@ -3,6 +3,18 @@
 Formato: una entrada por versión con lo que cambia para quien opera o integra el gateway.
 La versión está en `api/package.json`.
 
+## 0.4.1 — 2026-12-06
+
+Arreglo urgente: ninguna sesión podía vincularse. Actualizar: `git pull && sudo bash install.sh`.
+
+- Al conectar se anuncia la versión de WhatsApp Web que publica web.whatsapp.com
+  (`fetchLatestWaWebVersion`). `fetchLatestBaileysVersion` empezó a dar 404 y Baileys caía a su
+  versión de fábrica (2.3000.1043857760): WhatsApp cortaba cada intento con **405** antes de dar
+  el QR y el panel solo decía «Ya conectado o QR aún no generado». La versión se reusa 6 h; tras
+  un 405 se vuelve a consultar. `WA_VERSION=2.3000.x` en el `.env` la fija a mano.
+- `GET /api/whatsapp/qr/:id` explica por qué no hay QR (405, 403 u otro código del último cierre)
+  en `message`; `status` sigue siendo `waiting`.
+
 ## 0.4.0 — 2026-11-23
 
 Primer despliegue con número real. Validación del destinatario en dos capas (panel y API),

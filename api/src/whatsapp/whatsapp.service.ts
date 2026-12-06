@@ -376,6 +376,10 @@ export class WhatsappService implements OnModuleInit {
     return this.whatsAppSessionManager.getSessionState(sessionId);
   }
 
+  getLastCloseReason(sessionId: string) {
+    return this.whatsAppSessionManager.getLastCloseReason(sessionId);
+  }
+
   async logoutSession(sessionId: string) {
     this.infoCache.delete(sessionId);
     return this.whatsAppSessionManager.logout(sessionId);

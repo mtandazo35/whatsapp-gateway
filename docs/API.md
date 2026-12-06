@@ -189,10 +189,14 @@ Arranca la sesión si hace falta y espera hasta 10 s a que haya QR.
 | Respuesta | Significado |
 |---|---|
 | `{ "status": "ok", "qr": "data:image/png;base64,..." }` | Mostrar el QR; se renueva cada ~20 s, volver a pedir |
-| `{ "status": "waiting", "message": "..." }` | Ya conectada o QR aún no generado |
+| `{ "status": "waiting", "message": "..." }` | Ya conectada o QR aún no generado; `message` dice el motivo (p. ej. «WhatsApp rechazó la conexión (405…)» si WhatsApp cortó el último intento) |
 | `{ "status": "disconnected", "message": "..." }` | Sesión cerrada; repetir la llamada |
 
 Tras 6 QR sin escanear la sesión se cierra sola; una nueva llamada reinicia el contador.
+
+**Versión de WhatsApp Web.** Al conectar se anuncia la versión que publica web.whatsapp.com (se reusa 6 h). Con
+una versión vieja WhatsApp corta con **405** antes de dar el QR. Si web.whatsapp.com no responde se usa la de
+Baileys y, en último caso, la de fábrica. Para fijarla a mano: `WA_VERSION=2.3000.1057620564` en el `.env`.
 
 ### `GET /whatsapp/status-sessions`
 
