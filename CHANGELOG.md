@@ -3,7 +3,10 @@
 Formato: una entrada por versión con lo que cambia para quien opera o integra el gateway.
 La versión está en `api/package.json`.
 
-## Sin publicar
+## 0.4.2 — 2026-12-06
+
+Mantenimiento: dependencias y documentación. Sin cambios funcionales. Actualizar como en 0.4.1
+(con Caddy `install.sh`; detrás de un proxy `docker compose up -d --build`).
 
 - Dependencias fusionadas desde Dependabot: `cross-spawn` 7.1.2 (cierra un aviso crítico y dos
   altos de runtime), `pino` 10, `@cacheable/node-cache` 3, `jest` 30. CI verde.
