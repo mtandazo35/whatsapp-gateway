@@ -44,7 +44,8 @@ export function mensajeSinQR(motivo: number | undefined): string {
     return 'WhatsApp rechazó la conexión (405: versión del cliente). El gateway reintenta solo; si sigue, revisa su versión de WhatsApp Web.';
   if (motivo === 403)
     return 'WhatsApp bloqueó la conexión de este número (403).';
-  if (motivo !== undefined)
+  // 515 (restartRequired) es lo normal justo después de escanear: no es un problema.
+  if (motivo !== undefined && motivo !== 515)
     return `WhatsApp cortó la conexión (código ${motivo}); reintentando, el código QR saldrá en unos segundos.`;
   return 'Generando el código QR; espera unos segundos.';
 }

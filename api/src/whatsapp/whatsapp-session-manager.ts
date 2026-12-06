@@ -28,9 +28,24 @@ export function esVersionValida(v: unknown): v is number[] {
 
 /** "2.3000.1057620564" → [2, 3000, 1057620564]; vacío o mal formado → null. */
 export function parseWaVersion(texto: string | undefined): number[] | null {
-  if (!texto?.trim()) return null;
-  const v = texto.trim().split('.').map(Number);
+  const limpio = texto?.trim() ?? '';
+  if (!/^\d+\.\d+\.\d+$/.test(limpio)) return null;
+  const v = limpio.split('.').map(Number);
   return esVersionValida(v) ? v : null;
+}
+
+/** Espera la promesa como mucho `ms`; si no llega, rechaza (fetch sin plazo puede colgar el arranque). */
+function conPlazo<T>(promesa: Promise<T>, ms: number): Promise<T> {
+  let temporizador: NodeJS.Timeout | undefined;
+  const plazo = new Promise<never>((_, rechazar) => {
+    temporizador = setTimeout(
+      () => rechazar(new Error(`sin respuesta en ${ms} ms`)),
+      ms,
+    );
+  });
+  return Promise.race([promesa, plazo]).finally(() =>
+    clearTimeout(temporizador),
+  );
 }
 
 @Injectable()
@@ -60,6 +75,9 @@ export class WhatsappSessionManager implements OnModuleDestroy {
     null;
   private readonly WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
   private readonly WA_VERSION_RETRY_MS = 5 * 60 * 1000;
+  private readonly WA_VERSION_TIMEOUT_MS = 8_000;
+  /** Consulta de versión en curso: las sesiones que reconectan a la vez esperan la misma. */
+  private versionEnCurso?: Promise<number[]>;
   /** Código del último cierre de cada sesión (405 = WhatsApp rechaza la versión del cliente). */
   private lastCloseReason = new Map<string, number | undefined>();
   private DisconnectReason: any;
@@ -260,7 +278,14 @@ export class WhatsappSessionManager implements OnModuleDestroy {
             this.connectionStates.set(sessionId, 'close');
             this.lastCloseReason.set(sessionId, statusCode);
             // 405: WhatsApp rechaza la versión anunciada; la próxima conexión vuelve a consultarla.
-            if (statusCode === 405) this.waVersion = null;
+            // Solo si la caché sigue siendo la versión que usó ESTE socket y tiene más de 1 min:
+            // así un panel que pide el QR cada pocos segundos no consulta web.whatsapp.com a ese ritmo.
+            if (
+              statusCode === 405 &&
+              this.waVersion?.version === version &&
+              Date.now() - this.waVersion.at > 60_000
+            )
+              this.waVersion = null;
 
             this.logger.warn(
               `[${sessionId}] ❌ Desconectado. Reconnect: ${shouldReconnect} - Reason: ${statusCode}`,
@@ -363,24 +388,50 @@ export class WhatsappSessionManager implements OnModuleDestroy {
    * Una versión al día se reusa 6 h; la de respaldo solo 5 min, para volver a intentar pronto.
    */
   private async resolveWaVersion(): Promise<number[]> {
-    const fija = parseWaVersion(process.env.WA_VERSION);
+    const texto = process.env.WA_VERSION;
+    const fija = parseWaVersion(texto);
     if (fija) return fija;
+    if (texto?.trim())
+      this.logger.warn(
+        `WA_VERSION="${texto}" no es válida (formato 2.3000.1057620564); se ignora`,
+      );
 
-    const ahora = Date.now();
     if (this.waVersion) {
       const ttl = this.waVersion.latest
         ? this.WA_VERSION_TTL_MS
         : this.WA_VERSION_RETRY_MS;
-      if (ahora - this.waVersion.at < ttl) return this.waVersion.version;
+      if (Date.now() - this.waVersion.at < ttl) return this.waVersion.version;
     }
 
+    this.versionEnCurso ??= this.consultarWaVersion().finally(() => {
+      this.versionEnCurso = undefined;
+    });
+    return this.versionEnCurso;
+  }
+
+  private async consultarWaVersion(): Promise<number[]> {
+    const ahora = Date.now();
     let respaldo: number[] | null = null;
     for (const [nombre, consulta] of [
-      ['web.whatsapp.com', () => this.fetchLatestWaWebVersion?.({})],
+      [
+        'web.whatsapp.com',
+        () =>
+          this.fetchLatestWaWebVersion?.({
+            signal: AbortSignal.timeout(this.WA_VERSION_TIMEOUT_MS),
+          }),
+      ],
       ['Baileys', () => this.fetchLatestBaileysVersion?.()],
     ] as const) {
       try {
-        const r = await consulta();
+        const r = await conPlazo(
+          Promise.resolve(consulta()),
+          this.WA_VERSION_TIMEOUT_MS + 1_000,
+        );
+        // Baileys no lanza: devuelve { isLatest: false, error } con su versión de fábrica.
+        if (!r?.isLatest && r?.error)
+          this.logger.warn(
+            `Versión en ${nombre} no disponible: ${r.error?.message ?? r.error}`,
+          );
         if (!esVersionValida(r?.version)) continue;
         if (r.isLatest) {
           if (this.waVersion?.version.join('.') !== r.version.join('.'))
@@ -429,9 +480,13 @@ export class WhatsappSessionManager implements OnModuleDestroy {
 
     const timer = setTimeout(() => {
       this.reconnectTimers.delete(sessionId);
-      this.startSession(sessionId).catch((err) =>
-        this.logger.warn(`[${sessionId}] reconnect falló: ${err?.message}`),
-      );
+      this.startSession(sessionId).catch((err) => {
+        this.logger.warn(`[${sessionId}] reconnect falló: ${err?.message}`);
+        // Sin esto la sesión quedaba en 'connecting' sin ningún intento programado.
+        // Solo si sigue reconectando: tras un logout queda en 'close' y no se reintenta.
+        if (this.connectionStates.get(sessionId) === 'connecting')
+          this.scheduleReconnect(sessionId);
+      });
     }, delay);
     this.reconnectTimers.set(sessionId, timer);
   }
