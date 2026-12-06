@@ -21,7 +21,11 @@ function gestor(opciones: { waWeb?: () => any; baileys?: () => any }) {
 const NUEVA = [2, 3000, 1057620564];
 const VIEJA = [2, 3000, 1043857760];
 /** Lo que devuelve Baileys cuando no puede consultar: no lanza, da su versión de fábrica. */
-const FALLO = { version: VIEJA, isLatest: false, error: { message: 'Not Found' } };
+const FALLO = {
+  version: VIEJA,
+  isLatest: false,
+  error: { message: 'Not Found' },
+};
 
 describe('versión de WhatsApp Web', () => {
   const original = process.env.WA_VERSION;
@@ -74,14 +78,19 @@ describe('versión de WhatsApp Web', () => {
     });
     expect(await lanza.resolveWaVersion()).toEqual(NUEVA);
 
-    const sinNada = gestor({ waWeb: async () => FALLO, baileys: async () => FALLO });
+    const sinNada = gestor({
+      waWeb: async () => FALLO,
+      baileys: async () => FALLO,
+    });
     expect(await sinNada.resolveWaVersion()).toEqual(VIEJA);
     expect(sinNada.waVersion.latest).toBe(false);
   });
 
   it('4. la caché caduca: 6 h si estaba al día, 5 min si era de respaldo', async () => {
     delete process.env.WA_VERSION;
-    const g = gestor({ waWeb: async () => ({ version: NUEVA, isLatest: true }) });
+    const g = gestor({
+      waWeb: async () => ({ version: NUEVA, isLatest: true }),
+    });
     await g.resolveWaVersion();
     g.waVersion.at -= 5 * 60 * 60 * 1000;
     await g.resolveWaVersion();
@@ -90,7 +99,10 @@ describe('versión de WhatsApp Web', () => {
     await g.resolveWaVersion();
     expect(g.fetchLatestWaWebVersion).toHaveBeenCalledTimes(2);
 
-    const respaldo = gestor({ waWeb: async () => FALLO, baileys: async () => FALLO });
+    const respaldo = gestor({
+      waWeb: async () => FALLO,
+      baileys: async () => FALLO,
+    });
     await respaldo.resolveWaVersion();
     respaldo.waVersion.at -= 6 * 60 * 1000;
     await respaldo.resolveWaVersion();
@@ -118,7 +130,9 @@ describe('versión de WhatsApp Web', () => {
     expect(g.fetchLatestWaWebVersion).not.toHaveBeenCalled();
 
     process.env.WA_VERSION = '2.3000';
-    const mal = gestor({ waWeb: async () => ({ version: NUEVA, isLatest: true }) });
+    const mal = gestor({
+      waWeb: async () => ({ version: NUEVA, isLatest: true }),
+    });
     expect(await mal.resolveWaVersion()).toEqual(NUEVA);
     expect(mal.logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('no es válida'),
