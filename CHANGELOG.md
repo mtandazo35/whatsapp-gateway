@@ -3,9 +3,18 @@
 Formato: una entrada por versión con lo que cambia para quien opera o integra el gateway.
 La versión está en `api/package.json`.
 
+## Sin publicar
+
+- Dependencias fusionadas desde Dependabot: `cross-spawn` 7.1.2 (cierra un aviso crítico y dos
+  altos de runtime), `pino` 10, `@cacheable/node-cache` 3, `jest` 30. CI verde.
+- `docs/OPERACION.md`: vía de actualización con Docker Compose para instancias detrás de un
+  proxy, donde `install.sh` aborta a propósito.
+
 ## 0.4.1 — 2026-12-06
 
-Arreglo urgente: ninguna sesión podía vincularse. Actualizar: `git pull && sudo bash install.sh`.
+Arreglo urgente: ninguna sesión podía vincularse. Actualizar: `git pull && sudo bash install.sh`;
+detrás de un proxy, `git pull --ff-only && docker compose -p whatsapp-gateway up -d --build`
+(`install.sh` aborta si el dominio no apunta a la máquina). Detalle en `docs/OPERACION.md`.
 
 - Al conectar se anuncia la versión de WhatsApp Web que publica web.whatsapp.com
   (`fetchLatestWaWebVersion`). `fetchLatestBaileysVersion` empezó a dar 404 y Baileys caía a su

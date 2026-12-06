@@ -177,7 +177,8 @@ docker compose -p whatsapp-gateway logs -f api        # qué pasa
 docker compose -p whatsapp-gateway restart api        # reinicio suave
 bash scripts/backup.sh                                # respaldo BD + credenciales + Redis (cifrado)
 bash scripts/restore.sh data/backups/<fecha>          # restauración verificada
-git pull && sudo bash install.sh                      # actualizar
+git pull && sudo bash install.sh                      # actualizar (con Caddy)
+git pull --ff-only && docker compose -p whatsapp-gateway up -d --build   # actualizar detrás de un proxy
 ```
 
 Actualización desde versiones sin autenticación, restauración completa y tabla de síntomas en

@@ -55,12 +55,38 @@ El esquema lo crea la API al arrancar aplicando las migraciones de
 
 ## Actualizar
 
+Hay dos vías según quién termine el TLS. En las dos, **respaldo primero**.
+
+### Instalación normal (Caddy termina el TLS, el dominio apunta al servidor)
+
 ```bash
 cd /ruta/whatsapp-gateway
 bash scripts/backup.sh                 # siempre antes
-git pull
-sudo bash install.sh                   # reconstruye imágenes y levanta
+git pull --ff-only
+sudo bash install.sh                   # reconstruye imágenes, levanta y comprueba el certificado
 ```
+
+### Detrás de un proxy (otro servidor termina el TLS y reenvía a este)
+
+`install.sh` comprueba que el dominio resuelva a la IP de la máquina y aborta sin tocar nada si
+no es así, que es justo lo que pasa con un proxy delante. Ahí se actualiza con Docker Compose:
+
+```bash
+cd /ruta/whatsapp-gateway
+bash scripts/backup.sh
+git pull --ff-only
+docker compose -p whatsapp-gateway up -d --build      # reconstruye api y web y recrea solo lo que cambió
+docker compose -p whatsapp-gateway ps                 # todo "healthy"
+docker compose -p whatsapp-gateway logs --since 2m api | grep -iE "error|versión de whatsapp"
+```
+
+Compose carga solo `docker-compose.yml` más un `docker-compose.override.yml` **local y sin
+versionar** si existe (es donde esa instancia define sus puertos o quita Caddy). `git pull` no lo
+toca. La API aplica las migraciones pendientes al arrancar y la sesión de WhatsApp se reconecta
+sola en unos segundos.
+
+Si el cambio afecta a Postgres o Redis (raro: solo cuando cambia su versión en el compose),
+`up -d` los recrea también; los datos están en volúmenes y se conservan.
 
 Las migraciones pendientes se aplican solas al arrancar la API. Para ver cuáles están
 aplicadas:
