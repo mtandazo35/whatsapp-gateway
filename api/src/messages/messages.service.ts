@@ -162,6 +162,28 @@ export class MessagesService {
     return (result.affected ?? 0) > 0;
   }
 
+  /**
+   * Texto de un mensaje de texto que esta sesión envió, para reenviarlo si el destinatario no lo
+   * pudo descifrar (respaldo de SentMessageStore: mensajes enviados antes de tenerlo). null si no
+   * existe, no es de texto o es de otra sesión.
+   */
+  async textoEnviado(
+    sessionId: string,
+    waMessageId: string,
+  ): Promise<string | null> {
+    const fila = await this.messageRepository
+      .createQueryBuilder('m')
+      .select('m.message', 'message')
+      .where('m.wa_message_id = :waMessageId', { waMessageId })
+      .andWhere("m.kind = 'text'")
+      .andWhere(
+        'm.session_id IN (SELECT id FROM sessions WHERE "sessionId" = :sessionId)',
+        { sessionId },
+      )
+      .getRawOne<{ message: string }>();
+    return fila?.message ?? null;
+  }
+
   async findAll(paginationDto: FilterMessageDto, actor: AuthUser) {
     const page = paginationDto.page || 1;
     const limit = Math.min(paginationDto.limit || 10, 200);

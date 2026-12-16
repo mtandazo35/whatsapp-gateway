@@ -194,6 +194,10 @@ siguen vigentes en WhatsApp.
    (presencia, borrado del temporal) no reintenta: evitar duplicados pesa más.
 5. Los ACK de WhatsApp (`messages.update`) suben el estado a `delivered`, `read`, `played`.
    Nunca lo bajan.
+   El contenido de cada envío se guarda 7 días en Redis (`wa:enviado:<sesión>:<id>`): si el
+   teléfono del destinatario no puede descifrarlo, pide un reenvío y el gateway lo vuelve a
+   cifrar con ese contenido (`getMessage` de Baileys; si no está, usa el texto de la BD). Sin
+   esto el destinatario ve «Esperando el mensaje» y el envío se queda en `sent` para siempre.
 6. Si el worker falla antes de enviar, Bull reintenta (texto: 1 intento; archivos: 2 con
    backoff). En el último intento la fila queda `failed` con `lastError`.
 
@@ -236,6 +240,7 @@ fallidos*) los vuelve a encolar. Para ver el último error de un evento:
 | Mensaje `failed` con `job perdido` | La API se reinició con el job sin procesar o Redis se vació. Reintentar desde el historial. |
 | Mensaje `failed` con `sesión desactivada` | Alguien desactivó o borró la sesión mientras había envíos en cola. |
 | 409 en `/whatsapp/send` | Misma `Idempotency-Key` con otro cuerpo. Generar una clave por envío. |
+| Envíos que se quedan en `sent` (sin `delivered`) | `logs api \| grep -E "reenvío\|Desconectado"`. «reenvío … solicitado» = el destinatario no pudo descifrar y se le reenvió. «pedido pero no hay contenido» = el envío es anterior a 0.5.0 o de archivo sin Redis. Más detalle: `BAILEYS_LOG_LEVEL=warn` en el `.env` y reiniciar. |
 | Buscar una petición concreta | `logs api \| grep rid=<X-Request-Id>` |
 
 ## Límites de capacidad conocidos

@@ -12,6 +12,7 @@ import { Session } from 'src/session/entities/session.entity';
 import { Repository } from 'typeorm';
 import { WebhookService } from './webhook.service';
 import { MessagesService } from 'src/messages/messages.service';
+import { SentMessageStore } from './sent-message-store';
 
 // Tipos importados dinámicamente
 type WASocket = any;
@@ -32,6 +33,25 @@ export function parseWaVersion(texto: string | undefined): number[] | null {
   if (!/^\d+\.\d+\.\d+$/.test(limpio)) return null;
   const v = limpio.split('.').map(Number);
   return esVersionValida(v) ? v : null;
+}
+
+/**
+ * Nivel del log interno de Baileys (BAILEYS_LOG_LEVEL). Por defecto 'error': con 'fatal' no se veían
+ * los fallos de descifrado ni los reenvíos. 'debug'/'trace' vuelcan el tráfico: solo para diagnosticar.
+ */
+export function nivelLogBaileys(texto = process.env.BAILEYS_LOG_LEVEL): string {
+  const nivel = texto?.trim().toLowerCase() ?? '';
+  return [
+    'fatal',
+    'error',
+    'warn',
+    'info',
+    'debug',
+    'trace',
+    'silent',
+  ].includes(nivel)
+    ? nivel
+    : 'error';
 }
 
 /** Espera la promesa como mucho `ms`; si no llega, rechaza (fetch sin plazo puede colgar el arranque). */
@@ -81,6 +101,7 @@ export class WhatsappSessionManager implements OnModuleDestroy {
   /** Código del último cierre de cada sesión (405 = WhatsApp rechaza la versión del cliente). */
   private lastCloseReason = new Map<string, number | undefined>();
   private DisconnectReason: any;
+  private BufferJSON: any;
   private baileysLoaded = false;
 
   constructor(
@@ -88,6 +109,7 @@ export class WhatsappSessionManager implements OnModuleDestroy {
     private readonly sessionRepository: Repository<Session>,
     private readonly messageService: MessagesService,
     private readonly webhook: WebhookService,
+    private readonly enviados: SentMessageStore,
   ) {
     this.loadBaileys();
   }
@@ -139,6 +161,7 @@ export class WhatsappSessionManager implements OnModuleDestroy {
     this.fetchLatestWaWebVersion = baileys.fetchLatestWaWebVersion;
     this.makeCacheableSignalKeyStore = baileys.makeCacheableSignalKeyStore;
     this.DisconnectReason = baileys.DisconnectReason;
+    this.BufferJSON = baileys.BufferJSON;
 
     this.baileysLoaded = true;
   }
@@ -206,18 +229,22 @@ export class WhatsappSessionManager implements OnModuleDestroy {
     const { state, saveCreds } = await this.useMultiFileAuthState(authPath);
     const version = await this.resolveWaVersion();
 
+    // Dos sockets con las mismas credenciales se pisan las claves de cifrado: el destinatario
+    // deja de poder descifrar y no llegan acuses. Antes de abrir uno nuevo se cierra el anterior.
+    this.cerrarSocketAnterior(sessionId);
+
+    const logger = P({ level: nivelLogBaileys() });
     const sock = this.makeWASocket({
       version,
-      logger: P({ level: 'fatal' }),
+      logger,
       auth: {
         creds: state.creds,
-        keys: this.makeCacheableSignalKeyStore(
-          state.keys,
-          P({ level: 'fatal' }),
-        ),
+        keys: this.makeCacheableSignalKeyStore(state.keys, logger),
       },
       msgRetryCounterCache: new NodeCache() as any,
       generateHighQualityLinkPreview: true,
+      // Contenido para contestar un «retry receipt» (el destinatario no pudo descifrar).
+      getMessage: (key: any) => this.mensajeParaReenvio(sessionId, key),
     });
 
     sock.ev.on(
@@ -287,8 +314,9 @@ export class WhatsappSessionManager implements OnModuleDestroy {
             )
               this.waVersion = null;
 
+            const motivo = (lastDisconnect?.error as Error)?.message;
             this.logger.warn(
-              `[${sessionId}] ❌ Desconectado. Reconnect: ${shouldReconnect} - Reason: ${statusCode}`,
+              `[${sessionId}] ❌ Desconectado. Reconnect: ${shouldReconnect} - Reason: ${statusCode}${motivo ? ` (${motivo})` : ''}`,
             );
 
             this.webhook.dispatch('session.close', {
@@ -455,6 +483,89 @@ export class WhatsappSessionManager implements OnModuleDestroy {
     );
     this.waVersion = { version: respaldo, at: ahora, latest: false };
     return respaldo;
+  }
+
+  /**
+   * Cierra el socket que todavía figure para la sesión (uno caído que no se limpió, o uno vivo si
+   * alguien pidió arrancar otra vez). Se quitan sus oyentes antes de cerrarlo para que su 'close'
+   * no programe otra reconexión ni toque la BD.
+   */
+  private cerrarSocketAnterior(sessionId: string) {
+    const anterior = this.sessions.get(sessionId);
+    if (!anterior) return;
+    this.sessions.delete(sessionId);
+    try {
+      anterior.ev?.removeAllListeners?.('connection.update');
+      anterior.ev?.removeAllListeners?.('creds.update');
+      anterior.ev?.removeAllListeners?.('messages.upsert');
+      anterior.ev?.removeAllListeners?.('messages.update');
+      anterior.end?.(undefined);
+    } catch (error: any) {
+      this.logger.warn(
+        `[${sessionId}] error cerrando el socket anterior: ${error?.message}`,
+      );
+    }
+  }
+
+  /**
+   * Guarda el contenido de un mensaje recién enviado (el WAMessage que devuelve sendMessage) para
+   * poder reenviarlo si el destinatario lo pide. Nunca lanza: el mensaje ya salió.
+   */
+  async recordarEnviado(sessionId: string, enviado: any): Promise<void> {
+    const waId = enviado?.key?.id;
+    if (!waId || !enviado?.message || !this.BufferJSON) return;
+    try {
+      const json = JSON.stringify(enviado.message, this.BufferJSON.replacer);
+      await this.enviados.guardar(sessionId, waId, json);
+    } catch (error: any) {
+      this.logger.warn(
+        `[${sessionId}] no se pudo preparar ${waId} para reenvío: ${error?.message}`,
+      );
+    }
+  }
+
+  /**
+   * getMessage de Baileys. Solo mensajes que envió este gateway (key.fromMe): Baileys 7.0.2 exige
+   * no devolver mensajes recibidos. Primero el contenido exacto guardado en Redis; si no está
+   * (enviado antes de este cambio o Redis caído), el texto guardado en la BD.
+   */
+  async mensajeParaReenvio(
+    sessionId: string,
+    key: any,
+  ): Promise<Record<string, any> | undefined> {
+    const waId = key?.id;
+    if (!waId || !key?.fromMe) return undefined;
+
+    const json = await this.enviados.leer(sessionId, waId);
+    if (json) {
+      try {
+        const mensaje = JSON.parse(json, this.BufferJSON?.reviver);
+        this.logger.log(`[${sessionId}] reenvío de ${waId} solicitado`);
+        return mensaje;
+      } catch (error: any) {
+        this.logger.warn(
+          `[${sessionId}] contenido guardado de ${waId} ilegible: ${error?.message}`,
+        );
+      }
+    }
+
+    try {
+      const texto = await this.messageService.textoEnviado(sessionId, waId);
+      if (texto !== null) {
+        this.logger.log(
+          `[${sessionId}] reenvío de ${waId} solicitado (texto de la BD)`,
+        );
+        return { conversation: texto };
+      }
+    } catch (error: any) {
+      this.logger.warn(
+        `[${sessionId}] no se pudo buscar ${waId} para reenvío: ${error?.message}`,
+      );
+    }
+    this.logger.warn(
+      `[${sessionId}] reenvío de ${waId} pedido pero no hay contenido`,
+    );
+    return undefined;
   }
 
   /** Código del último cierre de la sesión, si no volvió a dar QR ni a conectar desde entonces. */

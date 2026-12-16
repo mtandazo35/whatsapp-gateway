@@ -126,8 +126,9 @@ export class SendFileQueueProcessor {
     }
   }
 
-  private async onSuccess(messageId: string, sent: any) {
+  private async onSuccess(sessionId: string, messageId: string, sent: any) {
     const waMessageId: string | undefined = sent?.key?.id;
+    await this.whatsAppSessionManager.recordarEnviado(sessionId, sent);
     try {
       await this.messageService.markSent(messageId, waMessageId);
     } catch (error) {
@@ -164,7 +165,7 @@ export class SendFileQueueProcessor {
         );
       }
 
-      const resultado = await this.onSuccess(messageId, sent);
+      const resultado = await this.onSuccess(sessionId, messageId, sent);
       await this.presence(sock, 'available');
       return resultado;
     } catch (error) {
@@ -233,7 +234,7 @@ export class SendFileQueueProcessor {
 
       const sent = await sock.sendMessage(recipientJid, configMedia);
 
-      const resultado = await this.onSuccess(messageId, sent);
+      const resultado = await this.onSuccess(sessionId, messageId, sent);
       await this.presence(sock, 'available');
       await fs.remove(path).catch(() => undefined);
       return resultado;
@@ -308,7 +309,7 @@ export class SendFileQueueProcessor {
 
       const sent = await sock.sendMessage(recipientJid, configMedia);
 
-      const resultado = await this.onSuccess(messageId, sent);
+      const resultado = await this.onSuccess(sessionId, messageId, sent);
       await this.presence(sock, 'available');
       return resultado;
     } catch (error) {

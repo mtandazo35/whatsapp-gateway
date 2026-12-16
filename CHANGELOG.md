@@ -3,6 +3,24 @@
 Formato: una entrada por versión con lo que cambia para quien opera o integra el gateway.
 La versión está en `api/package.json`.
 
+## 0.5.0 — 2026-12-16
+
+Arreglo: mensajes que se quedaban en `sent` sin llegar nunca al destinatario. Actualizar
+como en 0.4.2. No hay que volver a vincular: las credenciales actuales siguen valiendo.
+
+- Baileys `7.0.0-rc14` → `7.2.3` (fijada sin `^`), con libsignal 7. Arreglos de reintentos,
+  de la migración a LID y de cierres remotos; libsignal ya no escribe en consola las claves
+  de sesión (`privKey`) cuando cierra una sesión.
+- Reenvío a petición del destinatario: el gateway no tenía `getMessage`, así que cuando un
+  teléfono no podía descifrar un mensaje y pedía que se reenviara, nadie contestaba. El
+  destinatario veía «Esperando el mensaje» y no llegaba el acuse. Ahora el contenido de cada
+  envío se guarda 7 días en Redis y, si falta, se usa el texto de la BD. Solo se reenvían
+  mensajes enviados por el gateway.
+- Un solo socket por sesión: antes de abrir uno nuevo se cierra el anterior. Dos sockets con
+  las mismas credenciales se pisan las claves de cifrado.
+- El log de desconexión incluye el motivo (`Reason: 500 (Stream Errored …)`), y
+  `BAILEYS_LOG_LEVEL` sube el log interno de Baileys (por defecto `error`; antes solo `fatal`).
+
 ## 0.4.2 — 2026-12-06
 
 Mantenimiento: dependencias y documentación. Sin cambios funcionales. Actualizar como en 0.4.1

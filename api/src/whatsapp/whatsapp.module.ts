@@ -11,6 +11,7 @@ import { WEBHOOK_QUEUE, WebhookService } from './webhook.service';
 import { WebhookQueueProcessor } from './webhook-queue.processor';
 import { WebhooksController } from './webhooks.controller';
 import { IdempotencyService } from './idempotency.service';
+import { SentMessageStore } from './sent-message-store';
 import { WebhookEvent } from './entities/webhook-event.entity';
 import { StatusController } from './status.controller';
 
@@ -23,6 +24,7 @@ import { StatusController } from './status.controller';
     WebhookService,
     WebhookQueueProcessor,
     IdempotencyService,
+    SentMessageStore,
   ],
   imports: [
     SessionModule,

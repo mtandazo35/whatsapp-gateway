@@ -63,6 +63,8 @@ services:
       AUTH_DISABLED: ${AUTH_DISABLED:-false}
       # Versión de WhatsApp Web fija (2.3000.x). Vacío = la de web.whatsapp.com. Solo para emergencias (405).
       WA_VERSION: ${WA_VERSION:-}
+      # Log interno de Baileys (fatal, error, warn, info). Vacío = error.
+      BAILEYS_LOG_LEVEL: ${BAILEYS_LOG_LEVEL:-}
       # Administrador inicial: solo se usa si la tabla de usuarios esta vacia.
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
